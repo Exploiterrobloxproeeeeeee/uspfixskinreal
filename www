@@ -1,0 +1,121 @@
+local RunService = game:GetService("RunService")
+local Players = game:GetService("Players")
+
+-- CONFIGURATION
+local ITEMS_FOLDER = workspace:WaitForChild("Items") -- Points to your Items folder
+local GUN_NAMES = {"USP"} 
+local TARGET_PARTS = {"Bolt"} 
+local TEXTURE_ID = "rbxassetid://115929460742391"
+local DETECTION_RANGE = 1.1
+
+-- VISUAL SETTINGS
+local MOVE_SPEED = 0.12
+local FADE_SPEED = 0.84
+local ULTRA_LIGHT_RED = Color3.fromRGB(255, 170, 170) 
+local WHITE = Color3.fromRGB(218, 218, 218)
+
+local activeParts = {} 
+local currentOffset = 0
+local timePassed = 0
+local lastScanTime = 0
+local SCAN_INTERVAL = 0.1 -- Only checks distance 10 times a second (FPS Save)
+
+local SIDES = {
+    Enum.NormalId.Front, Enum.NormalId.Back, Enum.NormalId.Left, 
+    Enum.NormalId.Right, Enum.NormalId.Top, Enum.NormalId.Bottom
+}
+
+-- FUNCTIONS
+local function createTextures(part)
+    local textures = {}
+    for _, side in ipairs(SIDES) do
+        local tex = Instance.new("Texture")
+        tex.Name = "ProximityTexture"
+        tex.Texture = TEXTURE_ID
+        tex.Face = side
+        tex.StudsPerTileU = 0.5
+        tex.StudsPerTileV = 0.5
+        tex.Parent = part
+        table.insert(textures, tex)
+    end
+    return textures
+end
+
+local function removeTextures(part)
+    activeParts[part] = nil
+    for _, child in ipairs(part:GetChildren()) do
+        if child.Name == "ProximityTexture" then
+            child:Destroy()
+        end
+    end
+end
+
+-- MAIN LOOP
+RunService.RenderStepped:Connect(function(deltaTime)
+    local now = tick()
+    local player = Players.LocalPlayer
+    
+    -- Finds the model in Workspace named after the local player
+    local worldModel = workspace:FindFirstChild(player.Name)
+    local leftArm = worldModel and (worldModel:FindFirstChild("Left Arm") or worldModel:FindFirstChild("LeftHand"))
+
+    -- 1. PROXIMITY CHECK (Optimized to run every 0.1s)
+    if leftArm and (now - lastScanTime) >= SCAN_INTERVAL then
+        lastScanTime = now
+        
+        -- Scanning ONLY the Items folder (Much faster than whole workspace)
+        for _, item in ipairs(ITEMS_FOLDER:GetChildren()) do
+            local isTargetGun = false
+            for _, name in ipairs(GUN_NAMES) do
+                if item.Name == name then isTargetGun = true break end
+            end
+
+            if isTargetGun and item:IsA("Model") then
+                local primary = item.PrimaryPart or item:FindFirstChildWhichIsA("BasePart")
+                if primary then
+                    local distance = (leftArm.Position - primary.Position).Magnitude
+                    
+                    if distance <= DETECTION_RANGE then
+                        -- IN RANGE: Apply textures
+                        for _, v in ipairs(item:GetDescendants()) do
+                            local isTargetPart = false
+                            for _, pName in ipairs(TARGET_PARTS) do
+                                if v.Name == pName then isTargetPart = true break end
+                            end
+
+                            if v:IsA("BasePart") and isTargetPart then
+                                if not activeParts[v] then
+                                    activeParts[v] = createTextures(v)
+                                end
+                            end
+                        end
+                    else
+                        -- OUT OF RANGE: Cleanup
+                        for _, v in ipairs(item:GetDescendants()) do
+                            if activeParts[v] then
+                                removeTextures(v)
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    -- 2. ANIMATION LOOP (Runs every frame for smoothness)
+    currentOffset = currentOffset - (MOVE_SPEED * deltaTime)
+    timePassed = timePassed + (deltaTime * FADE_SPEED)
+    local alpha = (math.sin(timePassed) + 1) / 2 
+    local newColor = ULTRA_LIGHT_RED:Lerp(WHITE, alpha)
+
+    for part, textures in pairs(activeParts) do
+        if part and part.Parent then
+            for _, tex in ipairs(textures) do
+                tex.OffsetStudsU = currentOffset
+                tex.Color3 = newColor
+            end
+        else
+            activeParts[part] = nil 
+        end
+    end
+end)
